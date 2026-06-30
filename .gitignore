@@ -1,0 +1,33 @@
+# Python environments and caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Local environment files
+.env
+.env.*
+!.env.example
+
+# Frontend dependencies
+frontend/node_modules/
+
+# Generated application outputs
+outputs/
+uploads/
+static/
+glypad_qdrant_db/
+
+# Local archives and scratch files
+*.zip
+conversation.txt
+PROJECT_SUMMARY.md
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
