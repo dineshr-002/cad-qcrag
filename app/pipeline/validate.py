@@ -16,7 +16,7 @@ from app.models import (
     DrawingType, Evidence, ExtractedDrawing, Issue, Severity, Verdict,
 )
 from app.pipeline.boxes import sanitize_bbox
-from app.pipeline.rules import Rule, all_rules
+from app.pipeline.rules import Rule, _undefined_gdt_datums, all_rules
 
 log = logging.getLogger("cad.rules")
 
@@ -45,6 +45,22 @@ def _build_evidence(rule: Rule, drawing: ExtractedDrawing, confidence: float) ->
         source="rule",
         entity_id=rule.found_value_key,
     )
+
+
+def _build_detail(rule: Rule, drawing: ExtractedDrawing) -> str:
+    """Build the finding's detail text. Most rules use the static rule.detail,
+    but a few need a per-instance detail that names the specific offending
+    value (e.g. which datum letter is undefined) rather than a generic string.
+    """
+    if rule.id == "GDT001":
+        undefined = sorted(_undefined_gdt_datums(drawing))
+        if undefined:
+            plural = "s" if len(undefined) > 1 else ""
+            return (
+                f"GD&T callout(s) reference undefined datum{plural}: "
+                f"{', '.join(undefined)}. {rule.detail}"
+            )
+    return rule.detail
 
 
 def _is_eligible(rule: Rule, drawing: ExtractedDrawing) -> bool:
@@ -104,6 +120,7 @@ def run_rules(drawing: ExtractedDrawing) -> list[Issue]:
         bbox = sanitize_bbox(bbox)
 
         evidence = _build_evidence(rule, drawing, confidence)
+        detail = _build_detail(rule, drawing)
 
         issues.append(Issue(
             id=f"I{seq:03d}",
@@ -111,7 +128,7 @@ def run_rules(drawing: ExtractedDrawing) -> list[Issue]:
             severity=rule.severity,
             category=rule.category,
             title=rule.title,
-            detail=rule.detail,
+            detail=detail,
             verdict=verdict,
             location_key=rule.location_key,
             bbox=bbox,

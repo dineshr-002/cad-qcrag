@@ -8,6 +8,8 @@ def _drawing(*, drawn_by="AB", checked_by="CD", approved_by="EF"):
             drawn_by=drawn_by,
             checked_by=checked_by,
             approved_by=approved_by,
+            mfg_by="GH",
+            qa_by="IJ",
             drawing_number="123",
             revision="A",
             title="Bracket",

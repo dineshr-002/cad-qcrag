@@ -16,7 +16,7 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
 from app.models import BBox, ExtractedDrawing, Issue, Severity
-from app.pipeline.boxes import sanitize_bbox
+from app.pipeline.boxes import BOX_COORD_MAX, sanitize_bbox
 from app.pipeline.imaging import enhance_colored_annotations
 
 _SEV_RGB = {
@@ -86,8 +86,32 @@ def _to_px(box: BBox, width: int, height: int) -> tuple[float, float, float, flo
     return (box.x * width, box.y * height, (box.x + box.w) * width, (box.y + box.h) * height)
 
 
+def _box2d_to_bbox(box_2d) -> BBox | None:
+    """Convert an issue's 0-1000 [y1, x1, y2, x2] box back to a normalized BBox.
+
+    Stage 5b of the pipeline already resolved every locatable issue to a box_2d
+    (either from its bbox or from the Gemini locator). Reusing it here keeps the
+    burned-in annotation aligned with the interactive frontend overlay instead of
+    re-deriving positions from hardcoded fallbacks.
+    """
+    if not isinstance(box_2d, (list, tuple)) or len(box_2d) != 4:
+        return None
+    try:
+        y1, x1, y2, x2 = (float(v) for v in box_2d)
+    except (TypeError, ValueError):
+        return None
+    return sanitize_bbox(BBox(
+        x=x1 / BOX_COORD_MAX,
+        y=y1 / BOX_COORD_MAX,
+        w=(x2 - x1) / BOX_COORD_MAX,
+        h=(y2 - y1) / BOX_COORD_MAX,
+    ))
+
+
 def _resolve_box(issue: Issue, drawing: ExtractedDrawing) -> BBox | None:
     box = sanitize_bbox(issue.bbox)
+    if box is None:
+        box = _box2d_to_bbox(issue.box_2d)
     if box is None and issue.location_key:
         box = sanitize_bbox(drawing.locations.get(issue.location_key))
     if box is None and issue.location_key:

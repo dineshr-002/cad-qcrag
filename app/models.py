@@ -82,12 +82,15 @@ class TitleBlockEntity(BaseModel):
     drawn_by:       Optional[ExtractedEntity] = None
     checked_by:     Optional[ExtractedEntity] = None
     approved_by:    Optional[ExtractedEntity] = None
+    mfg_by:         Optional[ExtractedEntity] = None
+    qa_by:          Optional[ExtractedEntity] = None
     date:           Optional[ExtractedEntity] = None
     company:        Optional[ExtractedEntity] = None
     standard:       Optional[ExtractedEntity] = None
     finish:         Optional[ExtractedEntity] = None
     tolerance_note: Optional[ExtractedEntity] = None
     sheet:          Optional[ExtractedEntity] = None
+    weight:         Optional[ExtractedEntity] = None
 
     def get(self, field: str) -> Optional[ExtractedEntity]:
         return getattr(self, field, None)
@@ -114,11 +117,15 @@ class TitleBlock(BaseModel):
     drawn_by:       Optional[str] = None
     checked_by:     Optional[str] = None
     approved_by:    Optional[str] = None
+    mfg_by:         Optional[str] = None
+    qa_by:          Optional[str] = None
     date:           Optional[str] = None
     company:        Optional[str] = None
     standard:       Optional[str] = None
     finish:         Optional[str] = None
     tolerance_note: Optional[str] = None
+    sheet:          Optional[str] = None
+    weight:         Optional[str] = None
 
     @classmethod
     def from_entity(cls, tb: TitleBlockEntity) -> "TitleBlock":
@@ -135,14 +142,21 @@ class Dimension(BaseModel):
 
 
 class GDTFeature(BaseModel):
-    symbol:     Optional[str]  = None
-    tolerance:  Optional[str]  = None
-    datum:      Optional[str]  = None
-    datums_used: list[str]     = Field(default_factory=list)
-    has_tolerance_value: bool  = True
-    raw:        Optional[str]  = None
-    bbox:       Optional[BBox] = None
-    confidence: float          = 1.0
+    symbol:         Optional[str]  = None
+    characteristic: Optional[str]  = None
+    # normalized name: "flatness" | "straightness" | "circularity" | "cylindricity" |
+    # "profile_of_a_line" | "profile_of_a_surface" | "perpendicularity" | "angularity" |
+    # "parallelism" | "position" | "concentricity" | "symmetry" |
+    # "circular_runout" | "total_runout"
+    tolerance:      Optional[str]  = None
+    datum:          Optional[str]  = None
+    datums_used:    list[str]      = Field(default_factory=list)
+    has_tolerance_value: bool      = False
+    # default flipped to False (fail-safe): only extract.py explicitly sets this True
+    # when a numeric tolerance magnitude was actually observed.
+    raw:            Optional[str]  = None
+    bbox:           Optional[BBox] = None
+    confidence:     float          = 1.0
 
 
 class Feature(BaseModel):
@@ -174,7 +188,6 @@ class ExtractedDrawing(BaseModel):
     dimensions:          list[Dimension]  = Field(default_factory=list)
     gdt:                 list[GDTFeature] = Field(default_factory=list)
     surface_finish:      list[str]        = Field(default_factory=list)
-    datums:              list[str]        = Field(default_factory=list)
     datums_defined:      list[str]        = Field(default_factory=list)
     datums_referenced:   list[str]        = Field(default_factory=list)
     projection_symbol:   Optional[str]   = None

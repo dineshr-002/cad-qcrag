@@ -106,7 +106,7 @@ def _gdt_blank_tol_box(d: ExtractedDrawing) -> "BBox | None":
 
 
 def _gdt_bad_datum_box(d: ExtractedDrawing) -> "BBox | None":
-    defined = set(d.datums_defined or d.datums)
+    defined = set(d.datums_defined or [])
     candidates = [
         g for g in d.gdt
         if any(datum not in defined for datum in (g.datums_used or ([g.datum] if g.datum else [])))
@@ -162,6 +162,10 @@ def _signoff_block_box(d: ExtractedDrawing) -> "BBox | None":
 
 # --- small helpers -----------------------------------------------------------
 
+# Matches multi-sheet numbering such as "Sheet 1 of 2", "SH 1/2", "Sht. 1 OF 3".
+_SHEET_NUM_RE = re.compile(r"\bsh(?:eet|t)?\.?\s*\d+\s*(?:of|/)\s*\d+\b", re.IGNORECASE)
+
+
 def _blank(value) -> bool:
     return value is None or (isinstance(value, str) and not value.strip())
 
@@ -180,13 +184,26 @@ def _has_any(d: ExtractedDrawing, *needles: str) -> bool:
 
 
 def _undefined_gdt_datums(d: ExtractedDrawing) -> set[str]:
-    defined = set(d.datums_defined or d.datums or [])
+    defined = set(d.datums_defined or [])
     referenced = set(d.datums_referenced or [
         datum
         for g in d.gdt
         for datum in (g.datums_used or ([g.datum] if g.datum else []))
     ])
     return {datum for datum in referenced if datum not in defined}
+
+
+_FORM_CHARACTERISTICS = {"flatness", "straightness", "circularity", "cylindricity"}
+
+
+def _gdt_missing_modifier(d: ExtractedDrawing) -> bool:
+    for g in d.gdt:
+        if (g.characteristic or "").lower() in _FORM_CHARACTERISTICS:
+            continue
+        text = (g.raw or "").lower()
+        if not any(tok in text for tok in ("mmc", "lmc", "ⓜ", "ⓛ", "(m)", "(l)")):
+            return True
+    return False
 
 
 def _material_needs_condition_note(material: str | None) -> bool:
@@ -329,6 +346,26 @@ RULES: list[Rule] = [
                    and not re.fullmatch(r"[A-Z]{1,2}|\d{1,2}", d.title_block.revision.strip()),
          location_key="revision", keywords=("revision", "format"),
          group="Title Block", reference_standard="ISO 7200", min_confidence=0.6),
+    Rule("TB012", "Title Block", Severity.MAJOR,
+         "Manufacturing/QA sign-off incomplete",
+         "The MFG and/or QA sign-off rows are incomplete.",
+         "Complete the manufacturing and quality-assurance sign-off rows before release.",
+         lambda d: _blank(d.title_block.mfg_by) or _blank(d.title_block.qa_by),
+         keywords=("mfg", "qa", "sign-off", "title block"),
+         group="Approval Block", reference_standard="ISO 7200",
+         expected_value="MFG and QA sign-off entries",
+         min_confidence=0.4),
+    # Weight rule from fix.md (labelled TB011 there); renumbered to TB015 because
+    # TB011 is already taken by the revision-format rule above.
+    Rule("TB015", "Title Block", Severity.MINOR,
+         "Weight not stated",
+         "Part weight is not declared in the title block.",
+         "State the weight in the title block if required by your drawing standard.",
+         lambda d: _blank(d.title_block.weight),
+         location_key="weight", keywords=("weight", "title block"),
+         group="Title Block", reference_standard="ISO 7200",
+         expected_value="Weight value", found_value_key="weight",
+         min_confidence=0.4, list_only=True),
 
     # ===================== STANDARDS / FORMAT (ST) =====================
     Rule("ST001", "Standards", Severity.MAJOR,
@@ -433,7 +470,7 @@ RULES: list[Rule] = [
          "No datum/origin reference for dimensions",
          "Dimensions present but no datum reference detected.",
          "Establish dimensioning datums for consistent measurement.",
-         lambda d: bool(d.dimensions) and _empty(d.datums),
+         lambda d: bool(d.dimensions) and _empty(d.datums_defined),
          keywords=("datum", "baseline dimensioning", "ASME Y14.5"),
          advisory=True),
 
@@ -450,7 +487,7 @@ RULES: list[Rule] = [
          "Datums defined but unused",
          "Datum features are defined but no GD&T references them.",
          "Reference defined datums in geometric tolerances or remove them.",
-         lambda d: bool(d.datums_defined or d.datums) and bool(d.gdt) and not bool(d.datums_referenced),
+         lambda d: bool(d.datums_defined) and bool(d.gdt) and not bool(d.datums_referenced),
          keywords=("datum", "GD&T", "ASME Y14.5"),
          locator=lambda d: _first_box(d.gdt)),
     Rule("GDT003", "GD&T", Severity.MINOR,
@@ -542,8 +579,11 @@ _EXTRA: list[Rule] = [
          "Sheet number (n of m) missing",
          "Multi-sheet numbering (Sheet X of Y) not found.",
          "Add sheet numbering even for single-sheet drawings.",
-         lambda d: not _has_any(d, "sheet", "sh ", "of"),
-         location_key="sheet", keywords=("sheet number", "ISO 7200")),
+         lambda d: _blank(d.title_block.sheet)
+                   and not _has_any(d, "sheet", "sh ")
+                   and not _SHEET_NUM_RE.search(d.raw_text or ""),
+         location_key="sheet", found_value_key="sheet",
+         keywords=("sheet number", "ISO 7200")),
     Rule("ST006", "Standards", Severity.MINOR,
          "No tolerancing principle declared",
          "Independency/envelope principle (ISO 8015) not stated.",
@@ -572,7 +612,7 @@ _EXTRA: list[Rule] = [
          "No material condition modifier",
          "GD&T present but no MMC/LMC modifier where it may be appropriate.",
          "Review whether MMC/LMC modifiers apply to features of size.",
-         lambda d: bool(d.gdt) and not _has_any(d, "mmc", "lmc", "ⓜ", "ⓛ", "(m)", "(l)"),
+         _gdt_missing_modifier,
          keywords=("MMC", "LMC", "ASME Y14.5"),
          locator=lambda d: _first_box(d.gdt),
          advisory=True),
@@ -621,7 +661,7 @@ _EXTRA: list[Rule] = [
          "Datum targets not specified",
          "Datums defined without datum target details where casting/forging.",
          "Specify datum targets for cast/forged datum surfaces.",
-         lambda d: bool(d.datums) and _has_any(d, "cast", "forg") and not _has_any(d, "target"),
+         lambda d: bool(d.datums_defined) and _has_any(d, "cast", "forg") and not _has_any(d, "target"),
          keywords=("datum target", "ASME Y14.5", "ISO 5459")),
     Rule("TB014", "Title Block", Severity.MINOR,
          "Projection symbol present but method ambiguous",

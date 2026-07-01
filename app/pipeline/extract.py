@@ -7,6 +7,7 @@ requested in normalised 0-1 coordinates so the annotator can place markers.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import google.generativeai as genai
@@ -51,11 +52,15 @@ Return ONLY a single JSON object, no markdown fences:
     "drawn_by":       {"value": string|null, "confidence": 0.0-1.0, "bbox": {"x":0,"y":0,"w":0,"h":0}},
     "checked_by":     {"value": string|null, "confidence": 0.0-1.0, "bbox": {"x":0,"y":0,"w":0,"h":0}},
     "approved_by":    {"value": string|null, "confidence": 0.0-1.0, "bbox": {"x":0,"y":0,"w":0,"h":0}},
+    "mfg_by":         {"value": string|null, "confidence": 0.0-1.0, "bbox": {"x":0,"y":0,"w":0,"h":0}},
+    "qa_by":          {"value": string|null, "confidence": 0.0-1.0, "bbox": {"x":0,"y":0,"w":0,"h":0}},
     "date":           {"value": string|null, "confidence": 0.0-1.0, "bbox": {"x":0,"y":0,"w":0,"h":0}},
     "company":        {"value": string|null, "confidence": 0.0-1.0, "bbox": {"x":0,"y":0,"w":0,"h":0}},
     "standard":       {"value": string|null, "confidence": 0.0-1.0, "bbox": {"x":0,"y":0,"w":0,"h":0}},
     "finish":         {"value": string|null, "confidence": 0.0-1.0, "bbox": {"x":0,"y":0,"w":0,"h":0}},
-    "tolerance_note": {"value": string|null, "confidence": 0.0-1.0, "bbox": {"x":0,"y":0,"w":0,"h":0}}
+    "tolerance_note": {"value": string|null, "confidence": 0.0-1.0, "bbox": {"x":0,"y":0,"w":0,"h":0}},
+    "sheet":          {"value": string|null, "confidence": 0.0-1.0, "bbox": {"x":0,"y":0,"w":0,"h":0}},
+    "weight":         {"value": string|null, "confidence": 0.0-1.0, "bbox": {"x":0,"y":0,"w":0,"h":0}}
   },
   "views": [string],
   "notes": [string],
@@ -64,7 +69,8 @@ Return ONLY a single JSON object, no markdown fences:
      "bbox": {"x":0,"y":0,"w":0,"h":0}}
   ],
   "gdt": [
-    {"symbol": string, "tolerance": string|null, "datum": string|null, "datums_used": [string], "has_tolerance_value": boolean, "raw": string, "confidence": 0.0-1.0,
+    {"symbol": string, "characteristic": string|null, "tolerance": string|null, "datum": string|null,
+     "datums_used": [string], "has_tolerance_value": boolean, "raw": string, "confidence": 0.0-1.0,
      "bbox": {"x":0,"y":0,"w":0,"h":0}}
   ],
   "surface_finish": [string],
@@ -72,7 +78,6 @@ Return ONLY a single JSON object, no markdown fences:
   "features": [
     {"kind": string, "label": string|null, "confidence": 0.0-1.0, "bbox": {"x":0,"y":0,"w":0,"h":0}}
   ],
-  "datums": [string],
   "datums_defined": [string],
   "datums_referenced": [string],
   "projection_symbol": "first_angle"|"third_angle"|null,
@@ -97,6 +102,7 @@ Return ONLY a single JSON object, no markdown fences:
     "standard":         {"x":0,"y":0,"w":0,"h":0},
     "finish":           {"x":0,"y":0,"w":0,"h":0},
     "sheet":            {"x":0,"y":0,"w":0,"h":0},
+    "weight":           {"x":0,"y":0,"w":0,"h":0},
     "projection_symbol":{"x":0,"y":0,"w":0,"h":0},
     "tolerance_block":  {"x":0,"y":0,"w":0,"h":0}
   }
@@ -110,7 +116,37 @@ Rules:
 - For datums_defined: include only datum letters that visibly have datum feature symbols on the drawing.
 - For datums_referenced: include only datum letters that appear inside GD&T feature control frames.
 - Do not infer missing datum symbols from referenced letters alone.
+- characteristic: name the GD&T symbol type in plain English — one of: flatness, straightness,
+  circularity, cylindricity, profile_of_a_line, profile_of_a_surface, perpendicularity,
+  angularity, parallelism, position, concentricity, symmetry, circular_runout, total_runout.
 - If multiple identical values exist on different features, use location to distinguish them.
+- title vs drawing_number: these are DIFFERENT cells. drawing_number is the value in the cell
+  labeled "DWG NO." / "DWG. NO." / "PART NO." — typically an alphanumeric identifier.
+  title is the value in the cell labeled "TITLE:" — typically a descriptive name/function.
+  Font size or visual prominence is NOT a reliable signal — always assign by which label's
+  cell the text physically sits in, even if one field uses much larger text than the other.
+  If a drawing has NO separate "TITLE:" cell and the DWG NO. cell holds the only name-like
+  text, put that value in drawing_number and leave title null. Never duplicate the same
+  value into both fields.
+- gdt.tolerance: extract ONLY the leading numeric magnitude of the tolerance value (e.g. "0.3"
+  from "0.3CZ", "0.2" from "0.2"), even if followed by zone qualifiers (CZ = composite zone),
+  material-condition modifiers (Ⓜ/Ⓛ/Ⓢ), or datum references. Do not leave tolerance null just
+  because the FCF contains additional symbols after the number. has_tolerance_value must be
+  true whenever any numeric tolerance magnitude is visible in the FCF, regardless of
+  accompanying modifiers or datum letters.
+- surface_finish: each entry must be the FULL finish callout as one string, including the
+  parameter (Ra/Rz/Ry) AND its numeric value together (e.g. "Rz 2.5", "Ra 3.2"), never split
+  the symbol and its value into separate array entries. If a finish symbol has no numeric
+  value at all, still include it as its own string (e.g. "finish symbol, no value").
+- raw_text: concatenate ALL visible text on the sheet verbatim, exactly as printed — preserve
+  original word order, casing, and punctuation. Do not paraphrase, summarize, reorder words,
+  or "clean up" phrasing (e.g. keep "UNLESS SPECIFIED OTHERWISE" exactly as printed, do not
+  normalize it to "unless otherwise specified"). Include title block labels, notes, dimension
+  text, and callouts.
+- datums_defined: include a letter ONLY if a triangular datum-feature symbol is anchored
+  directly on a feature's surface, edge, or extension line — NOT on a dimension line, leader
+  line, or general annotation/detail-view label. If the anchor point is ambiguous or unclear,
+  exclude the letter from datums_defined.
 """
 
 
@@ -181,6 +217,9 @@ def _clean_datum(value) -> str | None:
     return m if m.isalpha() else None
 
 
+_NUM_RE = re.compile(r"\d+(\.\d+)?")
+
+
 def _dedupe_letters(values) -> list[str]:
     seen: set[str] = set()
     result: list[str] = []
@@ -197,8 +236,9 @@ def _parse(payload: dict) -> ExtractedDrawing:
 
     # ── Build structured TitleBlockEntity ────────────────────────────────────
     tb_fields = ["drawing_number", "revision", "title", "material", "scale",
-                 "units", "drawn_by", "checked_by", "approved_by", "date",
-                 "company", "standard", "finish", "tolerance_note"]
+                 "units", "drawn_by", "checked_by", "approved_by", "mfg_by", "qa_by",
+                 "date", "company", "standard", "finish", "tolerance_note",
+                 "sheet", "weight"]
     tb_entities_kwargs: dict = {}
     flat_kwargs: dict = {}
     for f in tb_fields:
@@ -209,10 +249,6 @@ def _parse(payload: dict) -> ExtractedDrawing:
 
     tb_entities = TitleBlockEntity(**tb_entities_kwargs)
     title_block  = TitleBlock(**flat_kwargs)
-
-    # ── Overall extraction confidence = mean of tb field confidences ─────────
-    confidences = [e.confidence for e in tb_entities_kwargs.values() if e is not None]
-    extraction_confidence = sum(confidences) / len(confidences) if confidences else 1.0
 
     # ── Drawing type classification ───────────────────────────────────────────
     raw_type = (payload.get("drawing_type") or "Unknown").strip()
@@ -231,16 +267,30 @@ def _parse(payload: dict) -> ExtractedDrawing:
         if isinstance(d, dict)
     ]
     gdt = [
-        GDTFeature(symbol=g.get("symbol"), tolerance=g.get("tolerance"),
-                   datum=g.get("datum"),
+        GDTFeature(symbol=g.get("symbol"), characteristic=g.get("characteristic"),
+                   tolerance=g.get("tolerance"), datum=g.get("datum"),
                    datums_used=_dedupe_letters(g.get("datums_used") or [g.get("datum")]),
-                   has_tolerance_value=bool(g.get("has_tolerance_value", not not g.get("tolerance"))),
+                   has_tolerance_value=bool(
+                       g.get("has_tolerance_value")
+                       or g.get("tolerance")
+                       or _NUM_RE.search(g.get("raw") or "")
+                       # fallback: pull a numeric magnitude straight out of the raw FCF text
+                       # in case Gemini left tolerance null on a composite-zone callout
+                       # (e.g. "0.3CZ") but the number is still visibly present in raw.
+                   ),
                    raw=g.get("raw"),
                    bbox=_bbox(g.get("bbox")),
                    confidence=float(g.get("confidence", 1.0)))
         for g in (payload.get("gdt") or [])
         if isinstance(g, dict)
     ]
+
+    # ── Overall extraction confidence = mean of tb + dimension + GD&T conf ────
+    confidences = [e.confidence for e in tb_entities_kwargs.values() if e is not None]
+    confidences += [dim.confidence for dim in dimensions]
+    confidences += [g.confidence for g in gdt]
+    extraction_confidence = sum(confidences) / len(confidences) if confidences else 1.0
+
     features = [
         Feature(kind=f.get("kind"), label=f.get("label"),
                 bbox=_bbox(f.get("bbox")),
@@ -261,7 +311,7 @@ def _parse(payload: dict) -> ExtractedDrawing:
         if e and e.bbox and not e.bbox.is_empty and f not in locations:
             locations[f] = e.bbox
 
-    datums_defined = _dedupe_letters(payload.get("datums_defined") or payload.get("datums") or [])
+    datums_defined = _dedupe_letters(payload.get("datums_defined") or [])
     datums_referenced = _dedupe_letters(payload.get("datums_referenced") or [
         datum
         for g in gdt
@@ -291,7 +341,6 @@ def _parse(payload: dict) -> ExtractedDrawing:
         surface_finish=[str(s) for s in (payload.get("surface_finish") or [])],
         surface_finish_boxes=sf_boxes,
         features=features,
-        datums=datums_defined,
         datums_defined=datums_defined,
         datums_referenced=datums_referenced,
         projection_symbol=payload.get("projection_symbol"),
